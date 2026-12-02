@@ -1,6 +1,6 @@
 // Package engine hosts Jenking's headless stateful background work: it polls
-// the Jenkins controller and keeps the shared buildregistry (and, in a later
-// slice, the dashboard sampler) live. It is tea-free and driven by both the
+// the Jenkins controller and keeps the shared buildregistry (and the queue-history
+// sampler) live. It is tea-free and driven by both the
 // MCP server and — eventually — the TUI, so the running-state truth is computed
 // exactly once regardless of which front end is attached.
 package engine
@@ -27,7 +27,7 @@ const defaultPollInterval = time.Second
 const sampleSaveEvery = 15
 
 // Engine polls running builds and the queue, feeding the registry (truthful
-// running state) and the dashboard sampler (queue-wait history). Build
+// running state) and the queue-history sampler. Build
 // completion is handled by the registry's reconciler, wired here.
 type Engine struct {
 	client   jmodel.JenkinsClient
@@ -90,7 +90,7 @@ func (e *Engine) loop(ctx context.Context) {
 }
 
 // pollOnce obtains the running set and queue, ingests running builds into the
-// registry, and records a dashboard sample. A transient error is swallowed —
+// registry, and records a queue-history sample. A transient error is swallowed —
 // the next tick retries, and the recurring poll doubles as the reconnection
 // probe.
 func (e *Engine) pollOnce(ctx context.Context) {
@@ -164,14 +164,14 @@ func (e *Engine) livePoll(ctx context.Context) (cache.LivePoll, error) {
 // queueCounts is one poll's queue tally, split by kind. Scans are counted but
 // kept out of every build-oriented number: they never become builds, and a
 // nightly indexing fanout would otherwise inflate the queue counter and render
-// the whole dashboard histogram "blocked".
+// the whole queue-wait history "blocked".
 type queueCounts struct {
 	Builds int
 	Scans  int
 }
 
-// applyQueue refreshes the shared queue snapshot and records one dashboard
-// sample (running/queued counts + the wait-bin histogram). A failed queue fetch
+// applyQueue refreshes the shared queue snapshot and records one
+// queue-history sample (running/queued counts + the wait-bin histogram). A failed queue fetch
 // leaves the previous snapshot intact and skips the sample.
 func (e *Engine) applyQueue(now time.Time, lp cache.LivePoll) queueCounts {
 	if !lp.QueueOK {
@@ -181,7 +181,7 @@ func (e *Engine) applyQueue(now time.Time, lp cache.LivePoll) queueCounts {
 		e.store.Queue.Replace(lp.Queue)
 	}
 	// Queued count excludes items whose job already has a running build (those
-	// rows fold into the running build), matching the dashboard's activity line.
+	// rows fold into the running build).
 	var counts queueCounts
 	builds := make([]jmodel.QueueItem, 0, len(lp.Queue))
 	for _, it := range lp.Queue {

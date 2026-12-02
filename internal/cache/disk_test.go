@@ -3,6 +3,8 @@ package cache
 import (
 	"errors"
 	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -190,6 +192,56 @@ func TestDiskStore_Jobs_RoundTrip(t *testing.T) {
 	for i, j := range jobs {
 		if got[i].Name != j.Name || got[i].FullPath != j.FullPath {
 			t.Errorf("job[%d] mismatch: got %+v, want %+v", i, got[i], j)
+		}
+	}
+}
+
+func TestDiskStore_TestReport_PrunesOldest(t *testing.T) {
+	d := newTestDiskStore(t)
+
+	const extra = 5
+	for i := 0; i < maxDiskTestReports+extra; i++ {
+		key := "job:" + strconv.Itoa(i)
+		if err := d.SaveTestReport(key, &jmodel.TestReport{Passed: i}); err != nil {
+			t.Fatalf("SaveTestReport: %v", err)
+		}
+		// Distinct, increasing mtimes regardless of filesystem timestamp resolution.
+		mt := time.Unix(int64(1_000_000+i), 0)
+		if err := os.Chtimes(d.testReportPath(key), mt, mt); err != nil {
+			t.Fatalf("Chtimes: %v", err)
+		}
+	}
+
+	if got := len(d.loadAllTestReports()); got != maxDiskTestReports {
+		t.Errorf("persisted reports = %d, want %d", got, maxDiskTestReports)
+	}
+	if _, err := d.LoadTestReport("job:0"); !os.IsNotExist(err) {
+		t.Errorf("oldest report should be pruned, got err %v", err)
+	}
+	last := "job:" + strconv.Itoa(maxDiskTestReports+extra-1)
+	if got, err := d.LoadTestReport(last); err != nil || got.Passed != maxDiskTestReports+extra-1 {
+		t.Errorf("newest report missing: %v, %v", got, err)
+	}
+}
+
+func TestDiskStore_RemoveLegacyFiles_TestReports(t *testing.T) {
+	d := newTestDiskStore(t)
+
+	legacy := []string{
+		filepath.Join(d.dir, "testreports.gob"),
+		filepath.Join(d.dir, "testreports.gob.12345.tmp"),
+	}
+	for _, p := range legacy {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+	}
+	if err := d.RemoveLegacyFiles(); err != nil {
+		t.Fatalf("RemoveLegacyFiles: %v", err)
+	}
+	for _, p := range legacy {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s should be removed, got err %v", filepath.Base(p), err)
 		}
 	}
 }

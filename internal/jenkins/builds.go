@@ -305,29 +305,28 @@ func CleanLogLine(s string) string {
 // It detects both when-conditional skips and earlier-failure skips from the
 // console log. Returns a map from stage name to a slice of bools (one per
 // occurrence in log order): true = that occurrence was skipped.
+//
+// A skip line is attributed only to the stage it names. Under a skipped parent
+// the line names the parent once per nested stage, and parallel branches
+// interleave their output, so "the stage entered last" says nothing about who
+// was skipped; MarkSkipped propagates a skip to nested stages structurally.
 func ParseSkippedStages(logText string) map[string][]bool {
 	result := map[string][]bool{}
 	var currentStage string
-	var currentIdx int
 	for _, line := range strings.Split(logText, "\n") {
 		line = strings.TrimRight(line, "\r")
 		line = CleanLogLine(line)
 		if m := stageEnterRe.FindStringSubmatch(line); m != nil {
 			currentStage = m[1]
-			currentIdx = len(result[currentStage])
 			result[currentStage] = append(result[currentStage], false)
 		} else if m := stageSkippedRe.FindStringSubmatch(line); m != nil && currentStage != "" {
-			// Always mark the current stage as skipped.
-			result[currentStage][currentIdx] = true
-			// If the skip line names a different stage (e.g. parallel children
-			// whose skip lines appear after all entries), also mark the named
-			// stage's most recent occurrence.
-			namedStage := m[1]
-			if namedStage != currentStage {
-				if occs, ok := result[namedStage]; ok && len(occs) > 0 {
-					result[namedStage][len(occs)-1] = true
-				}
+			named := m[1]
+			if len(result[named]) == 0 {
+				// Entry line not seen (e.g. truncated log): fall back to the
+				// stage entered last.
+				named = currentStage
 			}
+			result[named][len(result[named])-1] = true
 		}
 	}
 	return result
@@ -335,15 +334,23 @@ func ParseSkippedStages(logText string) map[string][]bool {
 
 // MarkSkipped marks SUCCESS stages as SKIPPED based on per-occurrence skip data.
 // It matches stages to log occurrences by name in order, so duplicate stage names
-// in parallel branches are handled correctly. Never overrides FAILED or ABORTED.
+// in parallel branches are handled correctly, and a skipped stage takes every
+// stage nested under it along. Never overrides FAILED or ABORTED.
 func MarkSkipped(stages []jmodel.Stage, skippedOccs map[string][]bool) {
 	occCounts := map[string]int{}
+	skipDepth := -1 // depth of the enclosing skipped stage, -1 when none
 	for i := range stages {
+		if stages[i].Depth <= skipDepth {
+			skipDepth = -1
+		}
 		name := stages[i].Name
 		occ := occCounts[name]
 		occCounts[name]++
 		occs := skippedOccs[name]
-		if occ < len(occs) && occs[occ] && stages[i].Status == jmodel.BuildStatusSuccess {
+		if skipDepth < 0 && occ < len(occs) && occs[occ] {
+			skipDepth = stages[i].Depth
+		}
+		if skipDepth >= 0 && stages[i].Status == jmodel.BuildStatusSuccess {
 			stages[i].Status = jmodel.BuildStatusSkipped
 			stages[i].NodeIDs = nil
 		}

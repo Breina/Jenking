@@ -393,7 +393,7 @@ Stage "Maven deploy" skipped due to when conditional`
 
 func TestParseSkippedStages_ParentSkipWithChildren(t *testing.T) {
 	// When parent is skipped, children show the parent's name in the skip message.
-	// The current stage (from { (Name) lines) is what matters.
+	// Only the named parent is recorded; MarkSkipped carries it to the children.
 	log := `[Pipeline] { (Primary branch)
 Stage "Primary branch" skipped due to when conditional
 [Pipeline] { (Validate tag)
@@ -404,10 +404,69 @@ Stage "Primary branch" skipped due to when conditional
 Stage "Primary branch" skipped due to when conditional`
 
 	result := ParseSkippedStages(log)
-	for _, name := range []string{"Primary branch", "Validate tag", "Sonar scan", "Maven release"} {
-		occs := result[name]
-		if len(occs) != 1 || !occs[0] {
-			t.Errorf("expected %q occurrence 0 = true, got %v", name, occs)
+	if occs := result["Primary branch"]; len(occs) != 1 || !occs[0] {
+		t.Errorf("expected Primary branch occurrence 0 = true, got %v", occs)
+	}
+	stages := []jmodel.Stage{
+		{Name: "Primary branch", Status: jmodel.BuildStatusSuccess},
+		{Name: "Validate tag", Status: jmodel.BuildStatusSuccess, Depth: 1},
+		{Name: "Sonar scan", Status: jmodel.BuildStatusSuccess, Depth: 1},
+		{Name: "Maven release", Status: jmodel.BuildStatusSuccess, Depth: 1},
+	}
+	MarkSkipped(stages, result)
+	for _, s := range stages {
+		if s.Status != jmodel.BuildStatusSkipped {
+			t.Errorf("expected %q SKIPPED, got %v", s.Name, s.Status)
+		}
+	}
+}
+
+// TestSkippedStages_InterleavedMatrix covers a matrix whose cells run in
+// parallel: entry and skip lines of the cells interleave, and only the cells
+// named by a skip line (and their nested stages) may end up skipped.
+func TestSkippedStages_InterleavedMatrix(t *testing.T) {
+	log := `[Pipeline] { (Build environments)
+[Pipeline] parallel
+[Pipeline] { (Branch: Matrix - ENV = 'on')
+[Pipeline] { (Branch: Matrix - ENV = 'oe')
+[Pipeline] { (Branch: Matrix - ENV = 'pr')
+[Pipeline] { (Matrix - ENV = 'on')
+[Pipeline] { (Matrix - ENV = 'oe')
+[Pipeline] { (Matrix - ENV = 'pr')
+Stage "Matrix - ENV = 'on'" skipped due to when conditional
+Stage "Matrix - ENV = 'pr'" skipped due to when conditional
+[Pipeline] { (Render manifest)
+[Pipeline] { (Render manifest)
+Stage "Matrix - ENV = 'on'" skipped due to when conditional
+Stage "Matrix - ENV = 'pr'" skipped due to when conditional
+[Pipeline] { (Trivy scan)
+[Pipeline] { (Render manifest)
+[Pipeline] { (Trivy scan)
+Stage "Matrix - ENV = 'on'" skipped due to when conditional
+Stage "Matrix - ENV = 'pr'" skipped due to when conditional
+[Pipeline] { (Trivy scan)`
+
+	ok := jmodel.BuildStatusSuccess
+	stages := []jmodel.Stage{
+		{Name: "Build environments", Status: ok},
+		{Name: "Matrix - ENV = 'on'", Status: ok, Depth: 1},
+		{Name: "Render manifest", Status: ok, Depth: 2},
+		{Name: "Trivy scan", Status: ok, Depth: 2},
+		{Name: "Matrix - ENV = 'oe'", Status: ok, Depth: 1},
+		{Name: "Render manifest", Status: ok, Depth: 2},
+		{Name: "Trivy scan", Status: ok, Depth: 2},
+		{Name: "Matrix - ENV = 'pr'", Status: ok, Depth: 1},
+		{Name: "Render manifest", Status: ok, Depth: 2},
+		{Name: "Trivy scan", Status: ok, Depth: 2},
+		{Name: "Publish changes", Status: ok},
+	}
+	MarkSkipped(stages, ParseSkippedStages(log))
+
+	skip := jmodel.BuildStatusSkipped
+	want := []jmodel.BuildStatus{ok, skip, skip, skip, ok, ok, ok, skip, skip, skip, ok}
+	for i, s := range stages {
+		if s.Status != want[i] {
+			t.Errorf("stage %d %q: got %v, want %v", i, s.Name, s.Status, want[i])
 		}
 	}
 }
@@ -425,15 +484,17 @@ Stage "Non-primary branch" skipped due to when conditional
 [Pipeline] { (Maven deploy)
 Stage "Non-primary branch" skipped due to when conditional`
 
-	result := ParseSkippedStages(log)
-	occs := result["Maven deploy"]
-	if len(occs) != 2 {
-		t.Fatalf("expected 2 Maven deploy occurrences, got %d", len(occs))
+	stages := []jmodel.Stage{
+		{Name: "Primary branch", Status: jmodel.BuildStatusSuccess},
+		{Name: "Maven deploy", Status: jmodel.BuildStatusSuccess, Depth: 1},
+		{Name: "Non-primary branch", Status: jmodel.BuildStatusSuccess},
+		{Name: "Maven deploy", Status: jmodel.BuildStatusSuccess, Depth: 1},
 	}
-	if occs[0] {
+	MarkSkipped(stages, ParseSkippedStages(log))
+	if stages[1].Status != jmodel.BuildStatusSuccess {
 		t.Error("first Maven deploy (under Primary branch) should NOT be skipped")
 	}
-	if !occs[1] {
+	if stages[3].Status != jmodel.BuildStatusSkipped {
 		t.Error("second Maven deploy (under Non-primary branch) should be skipped")
 	}
 }
@@ -497,8 +558,8 @@ func TestParseSkippedStages_ProgressiveLogFormat(t *testing.T) {
 		t.Errorf("expected Non-primary branch skipped, got %v", occs)
 	}
 	occs = result["Maven deploy"]
-	if len(occs) != 1 || !occs[0] {
-		t.Errorf("expected Maven deploy skipped, got %v", occs)
+	if len(occs) != 1 || occs[0] {
+		t.Errorf("expected Maven deploy recorded as entered, not named by a skip line, got %v", occs)
 	}
 }
 

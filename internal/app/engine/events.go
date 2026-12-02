@@ -40,13 +40,6 @@ func (e *Engine) emit(msg any) {
 	}
 }
 
-// Sampler exposes the live sample buffer so the TUI dashboard can read the
-// history the engine keeps, instead of sampling independently.
-func (e *Engine) Sampler() *Sampler { return e.sampler }
-
-// Queue exposes the live queue-wait tracker for the dashboard's in-progress bars.
-func (e *Engine) Queue() *QueueTracker { return e.queue }
-
 // reconcileSnapshot diffs the new running set against the previous one, marks
 // caches dirty for arrivals, and launches the completion cascade for departures.
 // It runs only when a subscriber (TUI) is attached. It returns the arrival and

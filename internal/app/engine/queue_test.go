@@ -44,27 +44,6 @@ func TestQueueTrackerFinalizesOnLeave(t *testing.T) {
 	}
 }
 
-// TestQueueTrackerPending shows in-progress items binned by current wait, and
-// that they shift bins as they age without being counted as finalized.
-func TestQueueTrackerPending(t *testing.T) {
-	q := NewQueueTracker()
-	base := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
-	item := jmodel.QueueItem{ID: 3, JobPath: "infra/deploy", Blocked: true, InQueueSince: base}
-
-	q.Observe(base.Add(90*time.Second), []jmodel.QueueItem{item}) // waited 90s so far
-	p := q.Pending(base.Add(90 * time.Second))
-	if p[4][ReasonBlocked] != 1 { // bin 4 == 1-2m
-		t.Fatalf("want 1 blocked pending in 1-2m bin, got %+v", p)
-	}
-
-	// Still queued 5 minutes later → moved to the 5-10m bin, still not finalized.
-	q.Observe(base.Add(6*time.Minute), []jmodel.QueueItem{item})
-	p = q.Pending(base.Add(6 * time.Minute))
-	if p[4][ReasonBlocked] != 0 || p[6][ReasonBlocked] != 1 { // bin 6 == 5-10m
-		t.Errorf("item did not move bins as it aged: %+v", p)
-	}
-}
-
 func nonZero(m [WaitBinCount][ReasonCount]int) bool {
 	for b := 0; b < WaitBinCount; b++ {
 		for r := 0; r < ReasonCount; r++ {

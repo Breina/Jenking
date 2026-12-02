@@ -22,8 +22,7 @@ import (
 // A short grace period absorbs transient queue-poll gaps: an ID that vanishes
 // for a single poll and reappears is not treated as having left.
 type QueueTracker struct {
-	// mu guards items: the engine's poll goroutine calls Observe while the TUI
-	// dashboard reads Pending from the UI goroutine.
+	// mu guards items.
 	mu    sync.Mutex
 	items map[int64]*queueItemState
 }
@@ -102,24 +101,6 @@ func (q *QueueTracker) Observe(now time.Time, items []jmodel.QueueItem) [WaitBin
 		delete(q.items, id)
 	}
 	return completed
-}
-
-// Pending returns the items still in the queue, each binned by its current wait
-// (now − since) under its dominant reason so far. These shift between bins as
-// items age, and are shown alongside the finalized history so in-progress waits
-// are visible. Items currently in the grace window (briefly absent) are skipped.
-func (q *QueueTracker) Pending(now time.Time) [WaitBinCount][ReasonCount]int {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	var out [WaitBinCount][ReasonCount]int
-	for _, st := range q.items {
-		if st.missing > 0 {
-			continue
-		}
-		bin := waitBinOf(now.Sub(st.since))
-		out[bin][dominantReason(st.reasonDur, st.lastReason)]++
-	}
-	return out
 }
 
 // dominantReason returns the reason index with the most accumulated time,

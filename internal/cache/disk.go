@@ -1,9 +1,12 @@
 package cache
 
 import (
+	"crypto/sha1"
 	"encoding/gob"
+	"encoding/hex"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"sync"
 
@@ -15,7 +18,7 @@ import (
 )
 
 // DiskStore persists immutable build data to disk using gob encoding.
-// Data is stored under dir, one file per domain.
+// Data is stored under dir, one file per domain (test reports: one per build).
 //
 // Concurrency: a process-local mutex guards all read-modify-write operations so
 // multiple goroutines (completion cascade cmds) can call Save* concurrently. A
@@ -61,13 +64,13 @@ func (d *DiskStore) withLock(fn func() error) error {
 	return fn()
 }
 
-func (d *DiskStore) stagesPath() string      { return filepath.Join(d.dir, "stages.gob") }
-func (d *DiskStore) testReportsPath() string { return filepath.Join(d.dir, "testreports.gob") }
-func (d *DiskStore) artifactsPath() string   { return filepath.Join(d.dir, "artifacts.gob") }
-func (d *DiskStore) jobsPath() string        { return filepath.Join(d.dir, "jobs.gob") }
-func (d *DiskStore) registryPath() string    { return filepath.Join(d.dir, "registry.gob") }
-func (d *DiskStore) symbolsPath() string     { return filepath.Join(d.dir, "symbols.gob") }
-func (d *DiskStore) repoURLsPath() string    { return filepath.Join(d.dir, "repourls.gob") }
+func (d *DiskStore) stagesPath() string     { return filepath.Join(d.dir, "stages.gob") }
+func (d *DiskStore) testReportsDir() string { return filepath.Join(d.dir, "testreports") }
+func (d *DiskStore) artifactsPath() string  { return filepath.Join(d.dir, "artifacts.gob") }
+func (d *DiskStore) jobsPath() string       { return filepath.Join(d.dir, "jobs.gob") }
+func (d *DiskStore) registryPath() string   { return filepath.Join(d.dir, "registry.gob") }
+func (d *DiskStore) symbolsPath() string    { return filepath.Join(d.dir, "symbols.gob") }
+func (d *DiskStore) repoURLsPath() string   { return filepath.Join(d.dir, "repourls.gob") }
 
 // LoadRegistry returns the persisted registry records, or os.ErrNotExist if absent.
 func (d *DiskStore) LoadRegistry() ([]buildregistry.Record, error) {
@@ -103,6 +106,13 @@ func (d *DiskStore) RemoveLegacyFiles() error {
 		legacy := []string{
 			filepath.Join(d.dir, "allbuilds.gob"),
 			filepath.Join(d.dir, "allbuilds.gob.tmp"),
+			// Single-file test report map, replaced by one file per build
+			// under testreports/.
+			filepath.Join(d.dir, "testreports.gob"),
+		}
+		// Temp files orphaned by interrupted writes of that map.
+		if tmps, err := filepath.Glob(filepath.Join(d.dir, "testreports.gob.*.tmp")); err == nil {
+			legacy = append(legacy, tmps...)
 		}
 		for _, p := range legacy {
 			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
@@ -170,40 +180,93 @@ func (d *DiskStore) loadAllStagesLocked() (map[string][]jmodel.Stage, error) {
 	return readGob[map[string][]jmodel.Stage](d.stagesPath())
 }
 
+// maxDiskTestReports bounds the persisted test reports; the oldest files are
+// pruned on save. Matches the in-memory TestReports cache size.
+const maxDiskTestReports = 100
+
+// testReportEntry is the on-disk form of one test report. The key is stored
+// alongside the report because the file name is only a hash of it.
+type testReportEntry struct {
+	Key    string
+	Report *jmodel.TestReport
+}
+
+// testReportPath returns the file holding the report for key. Test reports are
+// large, so each build gets its own file: a save never rewrites other builds.
+func (d *DiskStore) testReportPath(key string) string {
+	sum := sha1.Sum([]byte(key))
+	return filepath.Join(d.testReportsDir(), hex.EncodeToString(sum[:])+".gob")
+}
+
 // LoadTestReport returns the cached test report for the given key ("jobPath:buildNum").
 func (d *DiskStore) LoadTestReport(key string) (*jmodel.TestReport, error) {
-	m, err := d.loadAllTestReports()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	e, err := readGob[testReportEntry](d.testReportPath(key))
 	if err != nil {
 		return nil, err
 	}
-	v, ok := m[key]
-	if !ok {
-		return nil, os.ErrNotExist
-	}
-	return v, nil
+	return e.Report, nil
 }
 
-// SaveTestReport persists a test report for a single build (read-modify-write).
+// SaveTestReport persists a test report for a single build and prunes the
+// oldest reports beyond maxDiskTestReports.
 func (d *DiskStore) SaveTestReport(key string, report *jmodel.TestReport) error {
 	return d.withLock(func() error {
-		m, _ := d.loadAllTestReportsLocked()
-		if m == nil {
-			m = make(map[string]*jmodel.TestReport)
+		if err := os.MkdirAll(d.testReportsDir(), 0o700); err != nil {
+			return err
 		}
-		m[key] = report
-		return writeGob(d.testReportsPath(), m)
+		if err := writeGob(d.testReportPath(key), testReportEntry{Key: key, Report: report}); err != nil {
+			return err
+		}
+		files := d.testReportFilesLocked()
+		for i := 0; i < len(files)-maxDiskTestReports; i++ {
+			_ = os.Remove(files[i])
+		}
+		return nil
 	})
 }
 
-// loadAllTestReports returns all persisted test reports.
-func (d *DiskStore) loadAllTestReports() (map[string]*jmodel.TestReport, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.loadAllTestReportsLocked()
+// testReportFilesLocked returns the persisted test report files, oldest first.
+func (d *DiskStore) testReportFilesLocked() []string {
+	entries, err := os.ReadDir(d.testReportsDir())
+	if err != nil {
+		return nil
+	}
+	type file struct {
+		path string
+		mod  int64
+	}
+	files := make([]file, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || filepath.Ext(e.Name()) != ".gob" {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		files = append(files, file{filepath.Join(d.testReportsDir(), e.Name()), info.ModTime().UnixNano()})
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].mod < files[j].mod })
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.path
+	}
+	return paths
 }
 
-func (d *DiskStore) loadAllTestReportsLocked() (map[string]*jmodel.TestReport, error) {
-	return readGob[map[string]*jmodel.TestReport](d.testReportsPath())
+// loadAllTestReports returns all persisted test reports, oldest first.
+func (d *DiskStore) loadAllTestReports() []testReportEntry {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []testReportEntry
+	for _, p := range d.testReportFilesLocked() {
+		if e, err := readGob[testReportEntry](p); err == nil && e.Report != nil {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // LoadArtifacts returns the cached artifact list for the given key ("jobPath:buildNum").
@@ -374,10 +437,8 @@ func (d *DiskStore) populate(
 		}
 	}
 
-	if rm, err := d.loadAllTestReports(); err == nil {
-		for key, r := range rm {
-			testReports.Put(key, r)
-		}
+	for _, e := range d.loadAllTestReports() {
+		testReports.Put(e.Key, e.Report)
 	}
 
 	if am, err := d.loadAllArtifacts(); err == nil {

@@ -55,7 +55,7 @@ func waitBinOf(d time.Duration) int {
 	return WaitBinCount - 1
 }
 
-// Sampler is an in-memory ring buffer of dashboard samples, persisted to disk
+// Sampler is an in-memory ring buffer of queue-history samples, persisted to disk
 // (via the cache) so history survives a restart. Retention bounds memory and
 // disk size. Safe for concurrent use.
 type Sampler struct {

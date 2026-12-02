@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-02
+
+#### Security
+- Built with Go 1.26.11 (was Go 1.25.0, no longer supported) to pick up
+  standard-library security fixes.
+
+#### Fixed
+- Skipped stages are attributed to the stage the skip line names, and a
+  skipped stage marks every stage nested under it as skipped.
+- Test reports are cached on disk one file per build (bounded to 100) instead
+  of a single map rewritten on every save.
+
+#### Removed
+- The `:dashboard` (`:dash`) TUI view. The queue-history sampler behind it
+  stays, and still serves the `get_queue_history` MCP tool.
+
 ## [1.0.2] - 2026-09-26
 
 #### Fixed
@@ -120,7 +136,8 @@ The first stable release. Highlights of the feature set at 1.0.0:
 
 - Initial alpha release.
 
-[Unreleased]: https://github.com/Breina/Jenking/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/Breina/Jenking/compare/v1.0.3...HEAD
+[1.0.3]: https://github.com/Breina/Jenking/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/Breina/Jenking/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/Breina/Jenking/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Breina/Jenking/compare/v0.1.0...v1.0.0

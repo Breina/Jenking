@@ -28,7 +28,7 @@ import (
 
 // wireEngine builds the headless poll engine and subscribes the TUI to its
 // event stream. The engine is the single Jenkins poller: it keeps the registry
-// and dashboard sampler live, marks caches dirty on build arrival, runs the
+// and queue-history sampler live, marks caches dirty on build arrival, runs the
 // completion cascade on departure, and emits navmsg.* messages (running-builds
 // updates, build completions, connection loss) the app forwards to its views.
 // Start (which also attaches the registry reconciler) is launched off the UI
@@ -129,7 +129,6 @@ type artifactsFetchedMsg struct {
 
 type openRunningBuildsMsg struct{}
 type openScansMsg struct{}
-type openDashboardMsg struct{}
 
 // openViewsMsg opens the Jenkins views list (the root of the navigation).
 type openViewsMsg struct{}
@@ -740,15 +739,6 @@ func (a App) handleViewOpen(msg tea.Msg) (App, tea.Cmd, bool) {
 		a.replaceView(av)
 		a.updateBreadcrumb()
 		return a, av.Init(), true
-	}
-	if _, ok := msg.(openDashboardMsg); ok {
-		if _, isDash := a.activeView().(*view.DashboardView); isDash {
-			return a, nil, true
-		}
-		dv := view.NewDashboardView(a.theme, a.client, a.store, a.engine)
-		a.pushView(dv)
-		a.updateBreadcrumb()
-		return a, dv.Init(), true
 	}
 	if _, ok := msg.(openInspectMsg); ok {
 		ip, ok := a.activeView().(view.InspectProvider)

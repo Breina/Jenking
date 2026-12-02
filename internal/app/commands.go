@@ -104,12 +104,6 @@ func registerRestOfCommands(r *command.Registry, projectSuggest func(string) []s
 		},
 	})
 	r.Register(command.Command{
-		Name: "dashboard", Aliases: []string{"dash"}, Help: "Show the activity dashboard",
-		Execute: func(args []string) tea.Cmd {
-			return func() tea.Msg { return openDashboardMsg{} }
-		},
-	})
-	r.Register(command.Command{
 		Name: "running", Aliases: []string{"r"}, Help: "Show running builds",
 		Execute: func(args []string) tea.Cmd {
 			return func() tea.Msg { return openRunningBuildsMsg{} }
