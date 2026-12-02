@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-02
+
+#### Security
+- `golang.org/x/text` v0.41.0 (CVE-2026-56851, CVE-2026-56852) and
+  `golang.org/x/sys` v0.44.0 (CVE-2026-39824).
+
 ## [1.0.3] - 2026-12-02
 
 #### Security
@@ -136,7 +142,8 @@ The first stable release. Highlights of the feature set at 1.0.0:
 
 - Initial alpha release.
 
-[Unreleased]: https://github.com/Breina/Jenking/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/Breina/Jenking/compare/v1.0.4...HEAD
+[1.0.4]: https://github.com/Breina/Jenking/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/Breina/Jenking/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/Breina/Jenking/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/Breina/Jenking/compare/v1.0.0...v1.0.1
