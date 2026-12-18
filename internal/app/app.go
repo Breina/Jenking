@@ -471,6 +471,13 @@ func (a App) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.showHelp = false
 		return a, nil
 	}
+	// An open popup (a parameter form, a confirm dialog) owns the keyboard, so
+	// typing "/" or ":" into a field does not open search or the command bar.
+	if pl, ok := a.activeView().(view.PopupLayer); ok && pl.HasPopup() && !key.Matches(msg, a.keys.Quit) {
+		model, cmd := a.activeView().Update(msg)
+		a.currentView = model.(view.View)
+		return a, cmd
+	}
 	if next, cmd, consumed := a.handleGlobalKey(msg); consumed {
 		return next, cmd
 	}
