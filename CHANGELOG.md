@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-25
+
+#### Fixed
+- An open popup, such as the build parameter form, receives every typed key.
+  `/`, `:` and the global shortcuts no longer open search or the command bar
+  behind it.
+
 ## [1.0.4] - 2026-12-02
 
 #### Security
@@ -142,7 +149,8 @@ The first stable release. Highlights of the feature set at 1.0.0:
 
 - Initial alpha release.
 
-[Unreleased]: https://github.com/Breina/Jenking/compare/v1.0.4...HEAD
+[Unreleased]: https://github.com/Breina/Jenking/compare/v1.0.5...HEAD
+[1.0.5]: https://github.com/Breina/Jenking/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/Breina/Jenking/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/Breina/Jenking/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/Breina/Jenking/compare/v1.0.1...v1.0.2
